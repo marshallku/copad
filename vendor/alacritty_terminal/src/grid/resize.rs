@@ -165,6 +165,11 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
             // Add removed cells to previous row and reflow content.
             last_row.append(&mut cells);
+            // A row pulled up whole hands its shell marks to the line it now belongs to; taken, not
+            // copied, as the cursor's row stays even when emptied (copad patch).
+            if row.is_clear() {
+                last_row.marks.merge(std::mem::take(&mut row.marks));
+            }
 
             let cursor_buffer_line = self.lines - self.cursor.point.line.0 as usize - 1;
 

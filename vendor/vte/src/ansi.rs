@@ -722,6 +722,9 @@ pub trait Handler {
     /// A complete APC string, introducer and terminator stripped (copad patch).
     fn apc_dispatch(&mut self, _data: &[u8]) {}
 
+    /// A shell integration mark, `OSC 133 ; A|B|C|D[;exit]` (copad patch).
+    fn semantic_mark(&mut self, _mark: SemanticMark) {}
+
     /// Report text area size in characters.
     fn text_area_size_chars(&mut self) {}
 
@@ -829,6 +832,35 @@ pub enum ModifyOtherKeys {
     ///
     /// [`example`]: https://github.com/alacritty/vte/blob/master/doc/modifyOtherKeys-example.txt
     EnableAll,
+}
+
+/// A shell integration mark, `OSC 133` (copad patch): where a prompt, the command typed at it, and
+/// its output begin, and the command's end with its exit status when the shell gave one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticMark {
+    PromptStart,
+    CommandStart,
+    OutputStart,
+    CommandEnd(Option<i32>),
+}
+
+impl SemanticMark {
+    /// The mark from the parameters after `133`: the kind first, then options; None for another kind.
+    pub fn parse(params: &[&[u8]]) -> Option<Self> {
+        let kind = params.first()?;
+        Some(match *kind {
+            b"A" => Self::PromptStart,
+            b"B" => Self::CommandStart,
+            b"C" => Self::OutputStart,
+            b"D" => Self::CommandEnd(
+                params
+                    .get(1)
+                    .and_then(|exit| str::from_utf8(exit).ok())
+                    .and_then(|exit| exit.parse().ok()),
+            ),
+            _ => return None,
+        })
+    }
 }
 
 /// Describes how the new [`KeyboardModes`] should be applied.
@@ -1554,6 +1586,13 @@ where
 
             // Reset text cursor color.
             b"112" => self.handler.reset_color(NamedColor::Cursor as usize),
+
+            // Shell integration marks (FinalTerm's, as iTerm2, kitty and VTE read them) (copad patch).
+            // Options after the kind (`aid=`, `k=`) are ignored; D's exit status is its first number.
+            b"133" => match SemanticMark::parse(&params[1..]) {
+                Some(mark) => self.handler.semantic_mark(mark),
+                None => unhandled(params),
+            },
 
             _ => unhandled(params),
         }

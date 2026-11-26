@@ -232,6 +232,35 @@ fn a_synchronized_update_that_never_ends_still_shows() {
     unsafe { copad_term_destroy(h) };
 }
 
+/// `copad_term_marks` lists each OSC 133 mark's row (history negative) and D's exit status, with
+/// the viewport's offset first; scrolled back, the offset says so.
+#[test]
+fn a_mirror_lists_its_shell_marks() {
+    let written = Written::default();
+    let h = mirror(&written);
+    feed(
+        h,
+        b"\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07\x1b]133;D;1\x07\x1b]133;A\x07$ ",
+    );
+    assert_eq!(
+        take_string(unsafe { copad_term_marks(h) }),
+        "0\t0\n0\tAB\t\n1\tACD\t1\n"
+    );
+    // Twelve more lines push both rows into history.
+    feed(h, &b"\r\n".repeat(12));
+    unsafe { copad_term_scroll(h, 0, 3) };
+    let text = take_string(unsafe { copad_term_marks(h) });
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("3\t4"), "{text}");
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        ["-4\tAB\t", "-3\tACD\t1"],
+        "{text}"
+    );
+    assert!(unsafe { copad_term_marks(std::ptr::null_mut()) }.is_null());
+    unsafe { copad_term_destroy(h) };
+}
+
 #[test]
 fn feeding_a_null_handle_or_a_pty_terminal_is_a_no_op() {
     unsafe { copad_term_feed(std::ptr::null_mut(), b"x".as_ptr(), 1) };

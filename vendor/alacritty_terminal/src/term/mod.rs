@@ -23,7 +23,7 @@ use crate::vi_mode::{ViModeCursor, ViMotion};
 use crate::vte::ansi::{
     self, Attr, CharsetIndex, Color, CursorShape, CursorStyle, Handler, Hyperlink, KeyboardModes,
     KeyboardModesApplyBehavior, NamedColor, NamedMode, NamedPrivateMode, PrivateMode, Rgb,
-    StandardCharset,
+    SemanticMark, StandardCharset,
 };
 
 pub mod cell;
@@ -2470,6 +2470,21 @@ impl<T: EventListener> Handler for Term<T> {
             }
         }
     }
+
+    /// copad patch: an `OSC 133` mark lands on the cursor's row (see [`crate::grid::RowMarks`]).
+    fn semantic_mark(&mut self, mark: SemanticMark) {
+        let line = self.grid.cursor.point.line;
+        let marks = &mut self.grid[line].marks;
+        match mark {
+            SemanticMark::PromptStart => marks.prompt = true,
+            SemanticMark::CommandStart => marks.command = true,
+            SemanticMark::OutputStart => marks.output = true,
+            SemanticMark::CommandEnd(exit) => {
+                marks.end = true;
+                marks.exit = exit;
+            }
+        }
+    }
 }
 
 /// The state of the [`Mode`] and [`PrivateMode`].
@@ -3766,6 +3781,87 @@ mod tests {
         term.title = Some("Test".into());
         term.set_title(None);
         assert_eq!(term.title, None);
+    }
+
+    /// copad patch: OSC 133 marks land on the cursor's row, keep through scrolling into history and a
+    /// reflow, and go when their row is erased.
+    #[test]
+    fn shell_marks_follow_their_rows() {
+        let size = TermSize::new(20, 4);
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let mut parser: ansi::Processor = ansi::Processor::new();
+        parser.advance(
+            &mut term,
+            b"\x1b]133;A\x1b\\$ \x1b]133;B\x07ls\r\n\x1b]133;C\x1b\\out\r\n\x1b]133;D;2\x1b\\\x1b]133;A\x1b\\$ ",
+        );
+        let marks = |term: &Term<VoidListener>, line: i32| term.grid[Line(line)].marks;
+        assert!(marks(&term, 0).prompt && marks(&term, 0).command && !marks(&term, 0).output);
+        assert!(marks(&term, 1).output);
+        let last = marks(&term, 2);
+        assert!(last.end && last.exit == Some(2) && last.prompt);
+        assert!(marks(&term, 3).is_empty());
+
+        // Three more lines push the first prompt into history; its marks go with it.
+        parser.advance(&mut term, b"\r\n\r\n\r\n");
+        assert_eq!(term.history_size(), 2);
+        assert!(marks(&term, -2).prompt && marks(&term, -1).output);
+
+        // Narrower, the history's rows wrap; widen again and the marks are still on their lines.
+        term.resize(TermSize::new(2, 4));
+        term.resize(TermSize::new(20, 4));
+        let prompts = (term.topmost_line().0..=term.bottommost_line().0)
+            .filter(|line| marks(&term, *line).prompt)
+            .count();
+        assert_eq!(prompts, 2, "both prompts kept through the reflow");
+
+        // Clearing the screen keeps its rows in history, marks and all; clearing the history then
+        // erases them.
+        parser.advance(&mut term, b"\x1b[H\x1b[2J");
+        let kept = (term.topmost_line().0..0)
+            .filter(|line| marks(&term, *line).prompt)
+            .count();
+        assert_eq!(
+            kept, 2,
+            "the cleared screen's prompts went into history with their marks"
+        );
+        parser.advance(&mut term, b"\x1b[3J");
+        let any = (term.topmost_line().0..=term.bottommost_line().0)
+            .any(|line| !marks(&term, line).is_empty());
+        assert!(!any, "no marks left once the rows are erased");
+
+        let count = |term: &Term<VoidListener>, kind: fn(&crate::grid::RowMarks) -> bool| {
+            (term.topmost_line().0..=term.bottommost_line().0)
+                .filter(|line| kind(&marks(term, *line)))
+                .count()
+        };
+
+        // Widening pulls a wrapped row up whole while the cursor's row stays: its mark moves to
+        // the joined line, not to both.
+        let mut term = Term::new(Config::default(), &TermSize::new(4, 4), VoidListener);
+        parser.advance(&mut term, b"abcde\x1b]133;A\x07\x1b[4G");
+        term.resize(TermSize::new(5, 4));
+        assert_eq!(
+            count(&term, |m| m.prompt),
+            1,
+            "one prompt mark after the reflow"
+        );
+
+        // ED 2 keeps a row holding only a command's end mark, as it keeps the output above it.
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        parser.advance(&mut term, b"out\r\n\x1b]133;D;4\x07\x1b[2J");
+        let kept = (term.topmost_line().0..0)
+            .filter(|line| marks(&term, *line).exit == Some(4))
+            .count();
+        assert_eq!(kept, 1, "the end mark went into history with the output");
+
+        // A prompt redrawn in place (back to its first column, ED 0, written again, as zle and
+        // readline do on a resize) keeps its mark: no new `A` comes with the redraw.
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        parser.advance(&mut term, b"\x1b]133;A\x07$ ls\r\x1b[J$ ls");
+        assert!(
+            marks(&term, 0).prompt,
+            "the redrawn prompt row keeps its mark"
+        );
     }
 
     #[test]

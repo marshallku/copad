@@ -11,6 +11,39 @@ use crate::grid::GridCell;
 use crate::index::Column;
 use crate::term::cell::ResetDiscriminant;
 
+/// The shell integration marks (`OSC 133`) that arrived with the cursor on a row (copad patch).
+/// They stay with the row as it scrolls into history and reflows, and go when it's reset.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct RowMarks {
+    /// `A`: a prompt starts here.
+    pub prompt: bool,
+    /// `B`: the command typed at the prompt starts here.
+    pub command: bool,
+    /// `C`: the command's output starts here.
+    pub output: bool,
+    /// `D`: a command ended here, with its exit status when the shell gave one.
+    pub end: bool,
+    pub exit: Option<i32>,
+}
+
+impl RowMarks {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Both rows' marks, as when a wrapped row is joined to the one before it.
+    pub fn merge(&mut self, other: RowMarks) {
+        self.prompt |= other.prompt;
+        self.command |= other.command;
+        self.output |= other.output;
+        if other.end {
+            self.end = true;
+            self.exit = other.exit;
+        }
+    }
+}
+
 /// A row in the grid.
 #[derive(Default, Clone, Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -22,6 +55,9 @@ pub struct Row<T> {
     /// This is the upper bound on the number of elements in the row, which have been modified
     /// since the last reset. All cells after this point are guaranteed to be equal.
     pub(crate) occ: usize,
+
+    /// Shell integration marks on this row (copad patch).
+    pub marks: RowMarks,
 }
 
 impl<T: PartialEq> PartialEq for Row<T> {
@@ -52,7 +88,11 @@ impl<T: Default> Row<T> {
             inner.set_len(columns);
         }
 
-        Row { inner, occ: 0 }
+        Row {
+            inner,
+            occ: 0,
+            marks: RowMarks::default(),
+        }
     }
 
     /// Increase the number of columns in the row.
@@ -114,6 +154,7 @@ impl<T: Default> Row<T> {
         }
 
         self.occ = 0;
+        self.marks = RowMarks::default();
     }
 }
 
@@ -121,7 +162,11 @@ impl<T: Default> Row<T> {
 impl<T> Row<T> {
     #[inline]
     pub fn from_vec(vec: Vec<T>, occ: usize) -> Row<T> {
-        Row { inner: vec, occ }
+        Row {
+            inner: vec,
+            occ,
+            marks: RowMarks::default(),
+        }
     }
 
     #[inline]

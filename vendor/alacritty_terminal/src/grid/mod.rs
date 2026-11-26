@@ -16,7 +16,7 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
-pub use self::row::Row;
+pub use self::row::{Row, RowMarks};
 use self::storage::Storage;
 
 pub trait GridCell: Sized {
@@ -312,7 +312,8 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
-        // Determine how many lines to scroll up by.
+        // Determine how many lines to scroll up by: down to the last row with text or a shell mark
+        // (copad patch: a row holding only a command's end mark goes into history with it).
         let end = Point::new(Line(self.lines as i32 - 1), Column(self.columns()));
         let mut iter = self.iter_from(end);
         while let Some(cell) = iter.prev() {
@@ -321,7 +322,10 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             }
         }
         debug_assert!(iter.point.line >= -1);
-        let positions = (iter.point.line.0 + 1) as usize;
+        let marked = (0..self.lines as i32)
+            .rev()
+            .find(|&line| !self.raw[Line(line)].marks.is_empty());
+        let positions = (iter.point.line.0 + 1).max(marked.map_or(0, |line| line + 1)) as usize;
         let region = Line(0)..Line(self.lines as i32);
 
         // Clear the viewport.

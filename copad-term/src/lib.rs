@@ -2902,6 +2902,58 @@ pub unsafe extern "C" fn copad_term_scroll(handle: *mut CopadHandle, kind: u8, d
     h.term.lock().scroll_display(scroll);
 }
 
+/// The shell integration marks (`OSC 133`) on the grid, for jumping between prompts and selecting a
+/// command's output. Text, one record per line, tab-separated:
+///
+/// - first `<display_offset>\t<history_size>`: how far the viewport is scrolled back, and how many
+///   rows of history there are;
+/// - then, top to bottom, each marked row: `<line>\t<kinds>\t<exit>`, `line` in grid coordinates
+///   (`0` the top of the live screen, negative in history), `kinds` some of `A` (prompt), `B`
+///   (command), `C` (output), `D` (command ended), `exit` D's status or empty.
+///
+/// Free with `copad_string_destroy` exactly once.
+///
+/// # Safety
+///
+/// `handle` must be NULL or a valid pointer returned by `copad_term_create` and not yet destroyed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn copad_term_marks(handle: *mut CopadHandle) -> *mut CopadString {
+    let Some(h) = (unsafe { handle.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    let term = h.term.lock();
+    let text = marks_text(term.grid());
+    Box::into_raw(Box::new(CopadString {
+        data: text.into_bytes().into_boxed_slice(),
+    }))
+}
+
+/// `copad_term_marks`'s text for `grid`.
+fn marks_text<T>(grid: &alacritty_terminal::grid::Grid<T>) -> String {
+    use alacritty_terminal::grid::Dimensions;
+    use std::fmt::Write;
+    let mut out = format!("{}\t{}\n", grid.display_offset(), grid.history_size());
+    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+        let marks = grid[alacritty_terminal::index::Line(line)].marks;
+        if marks.is_empty() {
+            continue;
+        }
+        let kinds: String = [
+            (marks.prompt, 'A'),
+            (marks.command, 'B'),
+            (marks.output, 'C'),
+            (marks.end, 'D'),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, kind)| *kind)
+        .collect();
+        let exit = marks.exit.map(|exit| exit.to_string()).unwrap_or_default();
+        let _ = writeln!(out, "{line}\t{kinds}\t{exit}");
+    }
+    out
+}
+
 /// Takes the pending OSC 52 clipboard-store request (`\e]52;c;<base64>\a`), or NULL. Free with
 /// `copad_string_destroy`; the caller gates the NSPasteboard write on `[security] osc52`.
 /// Single slot: a burst coalesces to the last write.
