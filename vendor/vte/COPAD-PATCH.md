@@ -16,6 +16,9 @@ all marked "copad patch" in the source:
   (`é` then a space then CJK, split inside `é`, lost the space).
 - `ansi.rs`: `Handler::apc_dispatch` (forwarded from the Performer) and `Handler::cell_size_pixels` for
   `CSI 16 t`; both default to no-ops.
+- `ansi.rs`: `OSC 133 ; A|B|C|D[;exit]` (shell integration marks) dispatches `Handler::semantic_mark` with a
+  `SemanticMark`; options after the kind (`aid=`, `k=`) are ignored, another kind stays unhandled. Default
+  no-op.
 
 Why at the parser and not a pre-scan of the PTY bytes: a synchronized update (`?2026`) buffers raw bytes
 and replays them through the parser, so only a parser-level hook keeps image commands in stream order with

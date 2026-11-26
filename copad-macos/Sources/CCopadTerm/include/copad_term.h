@@ -273,6 +273,12 @@ uint8_t copad_term_mouse_encoding(CopadHandle* handle);
 #define COPAD_MOUSE_LEVEL_MOTION 3
 uint8_t copad_term_mouse_report_level(CopadHandle* handle);
 
+// The shell integration marks (OSC 133) on the grid as text: first "<display_offset>\t<history_size>",
+// then one "<line>\t<kinds>\t<exit>" per marked row, top to bottom (line 0 = top of the live screen,
+// negative in history; kinds from A prompt, B command, C output, D ended; exit D's status or empty).
+// NULL only for a NULL handle. Free with copad_string_destroy once.
+CopadString* copad_term_marks(CopadHandle* handle);
+
 // Drain the most recent pending OSC 52 clipboard-store request, or NULL. Caller frees with
 // copad_string_destroy and gates the clipboard write on the `[security] osc52` policy.
 CopadString* copad_term_take_clipboard_request(CopadHandle* handle);

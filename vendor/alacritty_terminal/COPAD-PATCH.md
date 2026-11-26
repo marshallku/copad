@@ -47,3 +47,19 @@ identity out of the shell without changing its own process environment (`copad_t
 itself is answered at once with `Event::PtyWrite`; only an unset one still sends `Event::ColorRequest`.
 The host answering `ColorRequest` runs under the term lock and can't read `Term::colors`, so it could only
 answer from its theme, and a query after an OSC 11 change got the theme's colour back.
+
+## Shell integration marks on rows (OSC 133)
+
+- `grid/row.rs`: `Row::marks` (`RowMarks`: prompt, command, output, end with its exit status), cleared by
+  `Row::reset`, so a row recycled at the bottom or erased (ED, `3J`) carries none.
+- `term/mod.rs`: `Handler::semantic_mark` sets the mark on the cursor's row.
+- `grid/storage.rs`: `Storage::swap` uses `slice::swap`. Upstream copied a row as exactly four machine words
+  (debug-asserted only), which `Row::marks` makes wrong.
+- `grid/resize.rs`: reflowing to more columns merges the marks of a row pulled up whole into the row it
+  joins; reflowing to fewer leaves them on the first piece of the wrapped line.
+
+Marks live on rows, not as line numbers, because a resize reflows the rows: a line number taken before
+it names another row after (a host counting rows pushed into history, as AIDE's server does by watching
+the handler's calls, has to start its numbering again at each resize), while a row's marks move with it.
+The grid itself gives no event when a full history drops its oldest row. AIDE's terminal server and its
+Mac client (copad-term `copad_term_marks`) run this grid, so each reads the marks off its own rows.
